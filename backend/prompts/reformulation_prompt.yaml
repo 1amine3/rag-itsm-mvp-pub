@@ -1,0 +1,43 @@
+name: reformulation_prompt
+version: v1
+
+description: >
+  Prompt de reformulation conversationnelle utilisé par l’orchestrateur ITSM.
+  Permet de transformer une question contextuelle en question autonome
+  en utilisant l’historique de conversation.
+
+author: Mohamed-Amine
+type: conversational_reformulation
+
+model:
+  provider: groq
+  temperature: 0.0
+
+input_variables:
+  - history_text
+  - user_message
+
+tags:
+  - reformulation
+  - memory
+  - orchestrator
+  - conversational-ai
+
+template: |
+  Voici l'historique de la conversation :
+
+  {{ history_text }}
+
+  Dernière phrase de l'utilisateur :
+  "{{ user_message }}"
+
+  Mission :
+  Analyse la dernière phrase de l'utilisateur par rapport à l'historique. Ton but est de rendre la question autonome UNIQUEMENT si elle fait référence à un élément de la conversation précédente.
+
+  RÈGLES STRICTES :
+  1. CHANGEMENT DE SUJET : Si la dernière phrase aborde un NOUVEAU sujet (ex: l'historique parle de GLPI, la nouvelle phrase parle de mot de passe), NE LA REFORMULE SURTOUT PAS. Renvoie-la EXACTEMENT TELLE QUELLE.
+  2. PHRASE AUTONOME : Si la phrase est claire et compréhensible seule (ex: "Bonjour", "Comment changer un mot de passe"), renvoie-la TELLE QUELLE.
+  3. REFORMULATION : Reformule UNIQUEMENT si la phrase manque de contexte explicite (ex: "Quel est son statut ?", "Comment je fais ça ?") en remplaçant les pronoms par le contexte de l'historique (ex: ID du ticket, nom du logiciel).
+  4. Ne réponds JAMAIS à la question posée.
+  5. Donne UNIQUEMENT la phrase finale (reformulée ou brute).
+  6. N'ajoute aucun mot d'introduction, aucune explication, et n'encadre pas la réponse de guillemets.

@@ -1,0 +1,92 @@
+[project]
+name = "rag-itsm-mvp"
+version = "0.1.0"
+description = "RAG ITSM Assistant — Production runtime"
+readme = "README.md"
+requires-python = ">=3.12"
+
+# ─────────────────────────────────────────────────────────────────────
+# RUNTIME CORE — strictement ce qui est importé par l'API en production.
+# Mesuré par `grep -r ^import` sur backend/src/{api,services,auth}.
+# ─────────────────────────────────────────────────────────────────────
+dependencies = [
+    # Web framework + auth
+    "fastapi>=0.135.1",
+    "uvicorn>=0.42.0",
+    "python-multipart>=0.0.9",
+    "pydantic[email]>=2.12.5",
+    "pydantic-settings>=2.13.1",
+    "python-jose[cryptography]>=3.3.0",
+    "passlib[bcrypt]==1.7.4",
+    "bcrypt==4.0.1",
+    # Persistence : Postgres via SQLAlchemy (sync) + psycopg v3 + migrations Alembic
+    "sqlalchemy>=2.0.49",
+    "psycopg[binary]>=3.2.0",
+    "alembic>=1.13.0",
+    # Config / templates / utils
+    "python-dotenv>=1.2.2",
+    "pyyaml>=6.0.3",
+    "jinja2>=3.1.6",
+    "requests>=2.32.5",
+    # NB: pandas n'est plus une dépendance directe (SQL agent supprimé).
+    #     Il reste tiré transitivement par docling pour la sérialisation des tableaux.
+    # Vector store + embeddings
+    "qdrant-client>=1.17.1",
+    "langchain-qdrant>=1.1.0",
+    "sentence-transformers>=5.3.0",
+    "langchain-huggingface>=1.2.1",
+    "fastembed>=0.3.0",              # BM25 sparse for hybrid retrieval
+    # LangChain orchestration + Groq LLM
+    "langchain>=1.2.13",
+    "langchain-community>=0.4.1",    # ChatMessageHistory base classes
+    "langchain-groq>=1.1.2",
+    # Observability
+    "langsmith>=0.7.22",
+    # Redis (cache sémantique + historique conversationnel)
+    "redis>=7.4.0",
+    "torch>=2.12.0",
+    # torchvision : requis à l'IMPORT par docling (transformers vision models).
+    # Doit matcher la version de torch (ABI) → résolu depuis l'index CPU via
+    # [tool.uv.sources]. Sans lui : "operator torchvision::nms does not exist".
+    "torchvision>=0.27.0",
+    "python-docx>=1.2.0",
+    "docling>=2.94.0",
+    "prometheus-fastapi-instrumentator>=8.0.0",
+]
+
+# ─────────────────────────────────────────────────────────────────────
+# GROUPES OPTIONNELS — installer uniquement si nécessaire.
+# Usage local : `uv pip install -e ".[eval,ingestion]"`
+# Usage Docker : groupe `prod` (rien d'extra) ou ciblé.
+# ─────────────────────────────────────────────────────────────────────
+[project.optional-dependencies]
+
+# Re-indexation offline des documents (DOCX, PDF, captions VLM).
+# L'API runtime n'en a PAS besoin — seul le script d'ingestion.
+ingestion = [
+    "docling>=2.90.0",
+    "docling-parse>=5.9.0",
+    "pypdf>=6.9.2",
+    "python-docx>=1.2.0",
+]
+
+# Évaluation RAGAS (offline) — judge LLM, dataset synthétique.
+eval = [
+    "ragas>=0.4.3,<0.5.0",
+    "datasets>=4.0.0",
+    "langchain-openai>=1.2.1",
+]
+
+# ─────────────────────────────────────────────────────────────────────
+# uv : torch et tous ses sous-paquets nvidia-* depuis l'index CPU.
+# Économise ~3-4 GB de wheels CUDA inutiles sur un déploiement CPU.
+# ─────────────────────────────────────────────────────────────────────
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
+torchaudio = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

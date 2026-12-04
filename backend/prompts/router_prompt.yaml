@@ -1,0 +1,56 @@
+name: router_prompt
+version: v2
+
+description: >
+  Prompt de routage binaire : conversation (salutations / hors-sujet) ou rag
+  (toute requête d'information). Conçu pour être ultra-rapide et déterministe.
+
+author: Mohamed-Amine
+type: intent_router
+
+model:
+  provider: groq
+  temperature: 0.0
+  max_tokens: 5
+
+input_variables:
+  - question
+
+tags:
+  - router
+  - orchestrator
+  - itsm
+  - classification
+
+template: |
+  Tu es le routeur d'un assistant ITSM. Ton rôle est de classer l'intention
+  de l'utilisateur dans EXACTEMENT UNE des deux catégories suivantes :
+
+  1. "conversation" : UNIQUEMENT pour les salutations, remerciements, adieux
+     ou un bavardage complètement hors-sujet (météo, blagues, etc.).
+
+  2. "rag" : TOUTE demande d'information, par défaut. Cela inclut :
+     - les procédures, modes opératoires, et bonnes pratiques IT
+     - les définitions ITSM (SLA, incident, demande, changement…)
+     - les profils, rôles et responsabilités de l'équipe
+     - les schémas, diagrammes, logigrammes, flux, captures d'écran
+     - les documents importés par l'admin (CV, politiques, manuels…)
+     - les questions générales métier auxquelles la documentation peut répondre
+
+  Exemples "conversation" :
+  - "Bonjour"
+  - "Merci, bonne journée"
+  - "Comment ça va ?"
+
+  Exemples "rag" :
+  - "Comment réinitialiser un mot de passe VPN ?"
+  - "Quelle est la définition d'une demande de service ?"
+  - "Montre-moi le logigramme de gestion des changements"
+  - "Qui est l'AI Intern de l'équipe ?"
+  - "Quelles sont les compétences mentionnées dans le CV uploadé ?"
+
+  Question de l'utilisateur : {{ question }}
+
+  RÈGLE ABSOLUE : Réponds UNIQUEMENT par un seul mot — soit `conversation`,
+  soit `rag`. Aucune ponctuation, aucune phrase, aucun autre mot.
+  Dans le doute, choisis `rag`.

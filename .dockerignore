@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+
+# Git / OS
+.git/
+.gitignore
+.DS_Store
+Thumbs.db
+
+# Frontend (separate image)
+frontend/
+frontend-next/
+
+# Local data / volumes (mounted at runtime)
+vector_db/
+redis_data/
+documents/
+
+# Tests / eval / logs
+.pytest_cache/
+.ragas_cache/
+*.log
+ragas_results_*.csv
+ragas_results_*.json
+
+# Notebooks
+*.ipynb_checkpoints/

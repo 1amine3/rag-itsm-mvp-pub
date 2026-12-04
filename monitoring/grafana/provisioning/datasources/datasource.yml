@@ -1,0 +1,13 @@
+apiVersion: 1
+
+# Source de données provisionnée automatiquement au démarrage de Grafana.
+# 'url' utilise le DNS interne Docker : le conteneur grafana joint le
+# conteneur prometheus par son nom de service sur le réseau rag-itsm-network.
+datasources:
+  - name: Prometheus
+    uid: prometheus          # uid fixe → référencé par les dashboards
+    type: prometheus
+    access: proxy            # Grafana interroge Prometheus côté serveur
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true

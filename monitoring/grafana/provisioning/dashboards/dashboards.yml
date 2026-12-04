@@ -1,0 +1,16 @@
+apiVersion: 1
+
+# "Fournisseur" de dashboards : indique à Grafana de charger tous les fichiers
+# JSON présents dans le dossier monté, et de les recharger à chaud toutes les
+# 10 s (pratique pendant que tu développes tes dashboards).
+providers:
+  - name: "RAG ITSM"
+    orgId: 1
+    folder: ""              # dossier vide = racine ; mets "ITSM" pour regrouper
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 10
+    allowUiUpdates: true     # tu peux éditer dans l'UI ; pense à réexporter le JSON
+    options:
+      path: /etc/grafana/dashboards
+      foldersFromFilesStructure: true

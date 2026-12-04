@@ -1,0 +1,253 @@
+services:
+
+  # ─────────────────────────────────────────
+  # Vector Database — Qdrant
+  # ─────────────────────────────────────────
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"   # REST API
+      - "6334:6334"   # gRPC
+    volumes:
+      - ./vector_db:/qdrant/storage
+    environment:
+      QDRANT__SERVICE__HTTP_PORT: 6333
+      QDRANT__SERVICE__GRPC_PORT: 6334
+    # ⚠️ Pas de healthcheck : l'image Qdrant est distroless (ni curl, ni wget,
+    #    ni bash) → tout healthcheck HTTP échoue et bloquerait les dépendants.
+    #    L'orchestrateur fail-open si Qdrant n'est pas prêt (vectorstore=None).
+
+  # ─────────────────────────────────────────
+  # Base relationnelle — PostgreSQL (users + feedback/audit)
+  # ─────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-itsm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-itsm}
+      POSTGRES_DB: ${POSTGRES_DB:-itsm}
+    ports:
+      # Host 5433 → conteneur 5432 : évite le conflit avec un PostgreSQL natif
+      # déjà installé sur le poste (ex. postgresql-x64-17 sur 5432).
+      # En interne docker, l'API utilise toujours postgres:5432.
+      - "5433:5432"
+    volumes:
+      - ./pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-itsm} -d ${POSTGRES_DB:-itsm}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─────────────────────────────────────────
+  # Cache & Mémoire — Redis Stack
+  # ─────────────────────────────────────────
+  redis:
+    image: redis/redis-stack-server:latest
+    container_name: redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"   # Port standard Redis
+    volumes:
+      - ./redis_data:/data
+    # maxmemory + politique d'éviction : sans ça, le cache sémantique et
+    # l'historique grossissent sans limite (OOM à terme). allkeys-lru évince
+    # les entrées les moins récemment utilisées → comportement de cache sain.
+    # Rend aussi le ratio mémoire du dashboard significatif (max != 0).
+    environment:
+      REDIS_ARGS: "--maxmemory 512mb --maxmemory-policy allkeys-lru"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  # ─────────────────────────────────────────
+  # Backend — FastAPI
+  # ─────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: rag-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./documents:/app/documents
+    env_file:
+      - .env
+    # Seuls les overrides spécifiques au réseau Docker.
+    # ⚠️ NE PAS redéfinir COLLECTION_NAME / EMBEDDING_MODEL ici : ils viennent
+    #    de .env (source unique de vérité). Un override avec un autre modèle
+    #    (ex: all-MiniLM) casserait silencieusement le retrieval E5.
+    environment:
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: 6333
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      # Chemin CONTENEUR du volume monté (./documents:/app/documents).
+      # Sans cet override, la valeur Windows de .env (C:\...\documents) est
+      # interprétée comme un dossier littéral sous /app : les fichiers uploadés
+      # atterrissent hors du volume et sont perdus au rebuild.
+      DOCUMENTS_FOLDER: /app/documents
+      # Host=postgres (réseau interne docker). Source de vérité = ces creds.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-itsm}:${POSTGRES_PASSWORD:-itsm}@postgres:5432/${POSTGRES_DB:-itsm}
+    # Applique les migrations AVANT de démarrer l'API (Alembic owns the schema).
+    command: >
+      sh -c "alembic -c backend/alembic.ini upgrade head &&
+             uvicorn backend.src.api.main:app --host 0.0.0.0 --port 8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started   # Qdrant n'a pas de healthcheck (image distroless)
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # python (présent dans l'image slim) plutôt que curl (absent).
+      # urlopen lève sur un code != 2xx → exit non-zéro → unhealthy.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # Laisse le temps à l'orchestrateur de charger les modèles (E5 + BM25)
+      # avant que les échecs ne comptent.
+      start_period: 90s
+
+  # ─────────────────────────────────────────
+  # Frontend — Next.js
+  # ─────────────────────────────────────────
+  ui:
+    build:
+      context: ./frontend-next
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    container_name: rag-ui
+    restart: unless-stopped
+    ports:
+      - "8501:3000"
+    env_file:
+      - .env
+    environment:
+      NEXT_PUBLIC_API_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+
+
+
+  # ─────────────────────────────────────────
+  # Observabilité — Prometheus (collecte des métriques)
+  # ─────────────────────────────────────────
+  # ⚠️ PAS de depends_on api : Prometheus DOIT démarrer indépendamment.
+  #    Il est conçu pour scraper des cibles qui vont et viennent. Le coupler
+  #    à l'API ferait disparaître le monitoring exactement quand l'API tombe
+  #    (= quand on en a le plus besoin pour l'alerte "APIDown").
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./monitoring/rules.yml:/etc/prometheus/rules.yml
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+      - "--web.enable-lifecycle"        # POST /-/reload sans redémarrage
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  # ─────────────────────────────────────────
+  # Observabilité — Grafana (visualisation)
+  # ─────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards
+      # Volume NOMMÉ (pas de bind-mount ./grafana_data) → l'état runtime de
+      # Grafana (SQLite + plugins) ne pollue jamais le dépôt git.
+      - grafana_data:/var/lib/grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+
+  # ─────────────────────────────────────────
+  # Exporters — exposent les métriques des datastores au format Prometheus
+  # ─────────────────────────────────────────
+  redis-exporter:
+    image: oliver006/redis_exporter:latest
+    container_name: redis-exporter
+    restart: unless-stopped
+    command: ["--redis.addr=redis://redis:6379"]
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:latest
+    container_name: postgres-exporter
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: "postgresql://${POSTGRES_USER:-itsm}:${POSTGRES_PASSWORD:-itsm}@postgres:5432/${POSTGRES_DB:-itsm}?sslmode=disable"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # cAdvisor : CPU / mémoire / réseau / redémarrages par conteneur.
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: cadvisor
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    # Pas de port exposé sur l'hôte : Prometheus le scrape en interne (8080).
+
+  # node-exporter : CPU / RAM / disque de la machine hôte.
+  node-exporter:
+    image: prom/node-exporter:latest
+    container_name: node-exporter
+    restart: unless-stopped
+    # Pas de port exposé : Prometheus le scrape en interne (9100).
+
+# ─────────────────────────────────────────
+# Volumes nommés (persistance)
+# ─────────────────────────────────────────
+volumes:
+  vector_db:
+    driver: local
+  grafana_data:
+  prometheus_data:
+
+# ─────────────────────────────────────────
+# Réseau interne isolé
+# ─────────────────────────────────────────
+networks:
+  default:
+    name: rag-itsm-network
+    driver: bridge

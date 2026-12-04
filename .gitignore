@@ -1,0 +1,96 @@
+# ========================
+# Node & Next.js (frontend-next, frontend)
+# ========================
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Dependencies
+node_modules/
+
+# Testing
+coverage/
+
+# Next.js
+.next/
+out/
+build/
+dist/
+
+# Env versions (Next.js & React)
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Vercel
+.vercel/
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# ========================
+# Python (backend)
+# ========================
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environments
+.venv/
+venv/
+env/
+ENV/
+
+# pytest / testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Tools & caches
+.ruff_cache/
+.mypy_cache/
+
+# Data & Databases
+vector_db/
+redis_data/
+app_data/
+pg_data/
+*.sqlite3
+*.db
+
+# Monitoring runtime state (Grafana SQLite DB + plugins, Prometheus TSDB)
+grafana_data/
+prometheus_data/
+
+# ========================
+# General / OS
+# ========================
+.env
+.DS_Store
+Thumbs.db
+ehthumbs.db
+*.log
+
+# ========================
+# Données confidentielles — ne jamais publier
+# ========================
+documents/*
+!documents/README.md
+*.docx
+*.doc
+tickets*.csv
+tickets*.db
+doc_csv/
+chroma_db/
+test_data/
+eval_dataset.json
+eval_ragas_results*.json
+rag-itsm-eval-*.jsonl
+synthetic_dataset.csv
+.env.*
+!.env.example

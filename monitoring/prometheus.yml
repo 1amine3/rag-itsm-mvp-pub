@@ -1,0 +1,50 @@
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+  external_labels:
+    env: dev
+    project: rag-itsm
+
+# Règles d'alerte évaluées par Prometheus. Les alertes actives sont exposées via
+# la série `ALERTS` (visible dans Grafana / l'UI Prometheus). Pas d'Alertmanager.
+rule_files:
+  - /etc/prometheus/rules.yml
+
+scrape_configs:
+  # ── FastAPI (prometheus-fastapi-instrumentator) ────────────────────────────
+  - job_name: "rag-api"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]
+
+  # ── Qdrant : expose Prometheus NATIVEMENT sur /metrics (aucun exporter) ─────
+  - job_name: "qdrant"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["qdrant:6333"]
+
+  # ── Redis (oliver006/redis_exporter) ───────────────────────────────────────
+  - job_name: "redis"
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+
+  # ── PostgreSQL (prometheuscommunity/postgres-exporter) ──────────────────────
+  - job_name: "postgres"
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  # ── Conteneurs (cAdvisor) ───────────────────────────────────────────────────
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  # ── Hôte (node-exporter) ────────────────────────────────────────────────────
+  - job_name: "node"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # ── Auto-surveillance de Prometheus ─────────────────────────────────────────
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]

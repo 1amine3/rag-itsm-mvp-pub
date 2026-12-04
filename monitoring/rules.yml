@@ -1,0 +1,143 @@
+groups:
+  # ─────────────────────────────────────────────────────────────────────────
+  # Availability & API health
+  # ─────────────────────────────────────────────────────────────────────────
+  - name: availability
+    rules:
+      - alert: APIDown
+        expr: up{job="rag-api"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "FastAPI is down"
+          description: "Prometheus cannot scrape rag-api for >1m."
+
+      - alert: QdrantDown
+        expr: up{job="qdrant"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Qdrant is unreachable"
+          description: "RAG retrieval will fail or fall back to empty context."
+
+      - alert: RedisExporterDown
+        expr: up{job="redis"} == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Redis exporter down — cache/limiter visibility lost"
+
+      - alert: PostgresExporterDown
+        expr: up{job="postgres"} == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Postgres exporter down — DB visibility lost"
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # API SLOs (RED method)
+  # ─────────────────────────────────────────────────────────────────────────
+  - name: api-slo
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "5xx error rate > 5% (5m)"
+
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_highr_seconds_bucket[5m])) by (le)) > 5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "API p95 latency > 5s (10m)"
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # LLM / RAG quality
+  # ─────────────────────────────────────────────────────────────────────────
+  - name: rag-quality
+    rules:
+      - alert: LLMTokenBudgetNearLimit
+        # Groq free tier ≈ 100k tokens/day. Warn at 90%.
+        expr: sum(increase(llm_tokens_total[24h])) > 90000
+        labels: { severity: warning }
+        annotations:
+          summary: "LLM daily token usage > 90k (Groq free-tier cap ~100k)"
+
+      - alert: LLMErrorRateHigh
+        expr: |
+          sum(rate(llm_calls_total{outcome="error"}[10m]))
+            / clamp_min(sum(rate(llm_calls_total[10m])), 0.001) > 0.1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "LLM call error rate > 10% (10m)"
+
+      - alert: GroundingRateLow
+        # Anti-hallucination: most RAG answers should be judged grounded.
+        # Volume gate: only evaluate when there's real RAG traffic (>0.005 req/s ≈
+        # ≥5 queries over 15m), otherwise a single ungrounded answer would flap.
+        expr: |
+          (
+            sum(rate(rag_requests_total{grounded="true", route="rag"}[15m]))
+              / sum(rate(rag_requests_total{route="rag"}[15m])) < 0.7
+          )
+          and sum(rate(rag_requests_total{route="rag"}[15m])) > 0.005
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "RAG grounding rate < 70% (15m) — possible hallucination/retrieval drift"
+
+      - alert: GuardrailBlockSpike
+        expr: sum(rate(guardrail_blocks_total[5m])) > 0.2
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Prompt-injection blocks spiking (>0.2/s) — possible attack"
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # Datastores
+  # ─────────────────────────────────────────────────────────────────────────
+  - name: datastores
+    rules:
+      - alert: RedisMemoryHigh
+        expr: |
+          redis_memory_used_bytes / clamp_min(redis_memory_max_bytes, 1) > 0.85
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Redis memory > 85% of maxmemory"
+
+      - alert: PostgresConnectionsHigh
+        expr: |
+          sum(pg_stat_activity_count) / clamp_min(pg_settings_max_connections, 1) > 0.8
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Postgres connections > 80% of max_connections"
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # Containers / host
+  # ─────────────────────────────────────────────────────────────────────────
+  - name: infra
+    rules:
+      - alert: ContainerRestarting
+        expr: increase(container_start_time_seconds{name=~"rag-api|qdrant|redis|postgres"}[15m]) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Container {{ $labels.name }} restarted in the last 15m"
+
+      - alert: HostDiskFillingUp
+        expr: |
+          (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}
+             / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) > 0.85
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Host filesystem {{ $labels.mountpoint }} > 85% full"
